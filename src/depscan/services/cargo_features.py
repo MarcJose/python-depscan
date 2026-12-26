@@ -207,17 +207,55 @@ class CargoGraph:
         # Several crates of a workspace have the same lock file
         self._projects: dict[Path, list[tuple[CargoLock, Crate]]] = {}
         self._used: list[tuple[CargoLock, dict[CrateKey, set[CrateKey]]]] | None = None
+        self._copies: dict[CrateKey, Crate] = {}
+        # Features that the project enables in the copies
+        self._enabled: dict[CrateKey, set[str]] = {}
 
-    def add(self, lock: CargoLock, project: Crate) -> None:
+    def add(self, lock: CargoLock, project: Crate, *, is_copy: bool = False) -> None:
         """
         Add a crate of the project
 
         Args:
             lock: Lock file of the crate
             project: Features and dependencies of the crate
+            is_copy: Whether it is a third-party crate that is only built for other crates, so that
+                not all of its features are used
         """
-        self._projects.setdefault(lock.path, []).append((lock, project))
+        projects = self._projects.setdefault(lock.path, [])
+        if is_copy and lock.project is not None:
+            self._copies[lock.get_key(lock.project)] = project
+        else:
+            projects.append((lock, project))
         self._used = None
+
+    def find_unused(self, name: str) -> set[str]:
+        """
+        Find the optional dependencies of a copy that are certainly not used
+
+        Args:
+            name: Name of the copy
+
+        Returns:
+            Names of crates, empty if the project does not use the copy
+        """
+        self._resolve_all()
+        key = (name, f"path:{name}")
+        crate, enabled = self._copies.get(key), self._enabled.get(key)
+        if crate is None or enabled is None:
+            return set()
+        used = {item.name for item, _ in select_dependencies(crate, enabled)}
+        return {item.name for item in crate.dependencies} - used
+
+    def _resolve_all(self) -> list[tuple[CargoLock, dict[CrateKey, set[CrateKey]]]]:
+        """Resolve the features in all lock files, unless this has been done"""
+        if self._used is None:
+            self._enabled = {}
+            self._used = [
+                (projects[0][0], self._resolve(projects))
+                for projects in self._projects.values()
+                if projects
+            ]
+        return self._used
 
     def has_children(self, name: str, version: str) -> bool:
         """
@@ -230,7 +268,8 @@ class CargoGraph:
         Returns:
             True if a lock file contains dependencies, which can be unused
         """
-        return any(projects[0][0].children(name, version) for projects in self._projects.values())
+        locks = [projects[0][0] for projects in self._projects.values() if projects]
+        return any(lock.children(name, version) for lock in locks)
 
     def children(self, name: str, version: str) -> list[LockedDependency] | None:
         """
@@ -243,15 +282,12 @@ class CargoGraph:
         Returns:
             Dependencies or None if no lock file contains the crate
         """
-        if self._used is None:
-            self._used = [
-                (projects[0][0], self._resolve(projects)) for projects in self._projects.values()
-            ]
+        resolved = self._resolve_all()
         if version.startswith("path:"):
             version = f"path:{name}"  # The lock file does not contain the path
         result: dict[CrateKey, LockedDependency] = {}
         is_locked = False
-        for lock, used in self._used:
+        for lock, used in resolved:
             children = lock.children(name, version)
             if children is None:
                 continue
@@ -267,7 +303,7 @@ class CargoGraph:
     def _resolve(self, projects: list[tuple[CargoLock, Crate]]) -> dict[CrateKey, set[CrateKey]]:
         """Resolve the features of all crates in a lock file, starting with those of the project"""
         lock = projects[0][0]
-        crates: dict[CrateKey, Crate | None] = {}
+        crates: dict[CrateKey, Crate | None] = {**self._copies}
         files = {
             crate.file_path: crate
             for projects_of_file in self._projects.values()
@@ -307,6 +343,8 @@ class CargoGraph:
                     enabled[child] = (known or set()) | features
                     pending.append(child)
             used.setdefault(key, set())
+        for key in self._copies.keys() & enabled.keys():
+            self._enabled.setdefault(key, set()).update(enabled[key])
         return used
 
     @staticmethod

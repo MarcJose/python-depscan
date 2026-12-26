@@ -398,6 +398,7 @@ class DependencyScanner:
         queued_deps: set[Dependency] = set()
         dropped: set[Dependency] = set()
         scanned_files: list[tuple[Path, list[Dependency]]] = []
+        scans: list[tuple[Path, list[Dependency], ProjectContext, Callable[[str], bool]]] = []
 
         def enqueue(dependencies: list[Dependency], depth: int, context: ProjectContext) -> None:
             for dep in dependencies:
@@ -425,7 +426,12 @@ class DependencyScanner:
                     raise ParseError(f"File is too large: {file_path}")
                 context = self._load_context(scanner, file_path)
                 if isinstance(context.lock, CargoLock):
-                    self.cargo_graph.add(context.lock, self.cargo_scanner.read_crate(file_path))
+                    is_copy = self.cargo_scanner.workspace.is_crate_copy(
+                        file_path, context.lock.path
+                    )
+                    self.cargo_graph.add(
+                        context.lock, self.cargo_scanner.read_crate(file_path), is_copy=is_copy
+                    )
                 dependencies = scanner.scan(file_path, self.scanned_deps, context.lock)
                 dependencies = self._filter_scopes(dependencies)
                 is_uncertain = scanner.find_uncertain(file_path)
@@ -435,6 +441,11 @@ class DependencyScanner:
                 continue
 
             self.logger.info(f"Found {len(dependencies)} dependencies in {file_path}")
+            scans.append((file_path, dependencies, context, is_uncertain))
+
+        # Other files of the project decide which features of a crate are used
+        for file_path, found, context, is_uncertain in scans:
+            dependencies = self._remove_unused(file_path, found, context)
             result.extend(dependencies)
             scanned_files.append((file_path, dependencies))
             self._other_registries.append((dependencies, context.lock, is_uncertain))
@@ -494,6 +505,21 @@ class DependencyScanner:
                 dependency.licenses = self.license_service.get_local_licenses(dependency)
                 # Other packages can also require it
                 self.scanned_deps.get(dependency, dependency).licenses = dependency.licenses
+
+    def _remove_unused(
+        self, file_path: Path, dependencies: list[Dependency], context: ProjectContext
+    ) -> list[Dependency]:
+        """Leave out optional dependencies of a copied crate whose features nothing enables"""
+        if not isinstance(context.lock, CargoLock) or context.lock.project is None:
+            return dependencies
+        unused = self.cargo_graph.find_unused(context.lock.get_key(context.lock.project)[0])
+        removed = [
+            item for item in dependencies if item.scope is Scope.OPTIONAL and item.name in unused
+        ]
+        if removed:
+            names = ", ".join(sorted(item.name for item in removed))
+            self.logger.info(f"Not used with the enabled features of {file_path}: {names}")
+        return [item for item in dependencies if item not in removed]
 
     def _filter_scopes(self, dependencies: list[Dependency]) -> list[Dependency]:
         """Leave out dependencies whose scope is not requested"""

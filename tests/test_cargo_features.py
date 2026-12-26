@@ -301,3 +301,77 @@ def test_versions_without_declaration_are_reported(
 
     assert result["aa"] == {"bb"}
     assert {name for names in result.values() for name in names} == expected
+
+
+COPY = {
+    "Cargo.toml": '[workspace]\nmembers = ["app"]\nexclude = ["copies"]\n'
+    '[workspace.package]\nlicense = "MIT"\n'
+    '[patch.crates-io]\ncopy = { path = "copies/copy" }\n',
+    "app/Cargo.toml": '[package]\nname = "app"\nlicense.workspace = true\n'
+    '[dependencies]\ncopy = { version = "1", features = ["used"] }\n',
+    "copies/copy/Cargo.toml": '[package]\nname = "copy"\nlicense = "Apache-2.0"\n'
+    '[features]\nused = ["dep:on"]\nother = ["dep:off"]\n[dependencies]\nbb = "1"\n'
+    'on = { version = "1", optional = true }\noff = { version = "1", optional = true }\n',
+    "Cargo.lock": locked("app", "copy", source="")
+    + locked("copy", "bb", "on", source="")
+    + locked("bb")
+    + locked("on"),
+}
+
+
+def scan_copy(path: Path, **changes: tuple[str, str]) -> set[str]:
+    """Scan a project with a copied crate and get the names of all dependencies."""
+    names = {"root": "Cargo.toml", "app": "app/Cargo.toml", "copy": "copies/copy/Cargo.toml"}
+    files = dict(COPY)
+    for key, (old, new) in changes.items():
+        assert old in files[names[key]]
+        files[names[key]] = files[names[key]].replace(old, new, 1)
+    return set(scan(path, files))
+
+
+def test_only_used_features_of_copies_are_reported(tmp_path: Path, index: dict[str, Any]) -> None:
+    assert scan_copy(tmp_path) == {"copy", "bb", "on"}
+
+
+def test_copies_required_by_path(tmp_path: Path, index: dict[str, Any]) -> None:
+    app = ('version = "1"', 'path = "../copies/copy"')
+
+    assert scan_copy(tmp_path, app=app, root=("[patch.", "[ignored.")) == {"copy", "bb", "on"}
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"copy": ('"Apache-2.0"', '"MIT"')},
+        {"copy": ('license = "Apache-2.0"\n', "")},
+        {"root": ('license = "MIT"', "")},
+        {"root": ('exclude = ["copies"]', "")},
+        {"root": ('["app"]', '["app", "copies/*"]')},
+        {"root": ('["app"]', '["app", "copies"]')},
+        {"root": ("[patch.crates-io]", "[ignored]")},
+        # Another crate with this name, which can be the one that is used
+        {"app": ("[dependencies]", '[dependencies]\nz = { package = "copy", path = "../z" }')},
+        {"app": ("[dependencies]", '[dependencies]\nz = { package = "copy", path = "/z" }')},
+        {"copy": ("[features]", "[workspace]\n[features]")},
+        {"app": ('features = ["used"]', 'features = ["used", "other"]')},
+        {"app": ('copy = { version = "1", features = ["used"] }', "")},
+    ],
+)
+def test_all_features_of_uncertain_copies_are_reported(
+    tmp_path: Path, index: dict[str, Any], changes: dict[str, tuple[str, str]]
+) -> None:
+    if "app" in changes and not changes["app"][1]:  # The project does not use the copy
+        (tmp_path / "Cargo.lock").write_text("")
+        lock = COPY["Cargo.lock"].replace('dependencies = ["copy"]', "dependencies = []")
+        files = {**COPY, "Cargo.lock": lock}
+        files["app/Cargo.toml"] = files["app/Cargo.toml"].replace(*changes["app"])
+        assert "off" in scan(tmp_path, files)
+    else:
+        assert "off" in scan_copy(tmp_path, **changes)
+
+
+def test_configuration_can_replace_copies(tmp_path: Path, index: dict[str, Any]) -> None:
+    (tmp_path / ".cargo").mkdir()
+    (tmp_path / ".cargo" / "config.toml").write_text('paths = ["elsewhere"]\n')
+
+    assert "off" in scan_copy(tmp_path)

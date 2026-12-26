@@ -2,6 +2,13 @@
 
 All notable changes to python-depscan. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Cargo: optional dependencies of third-party crates that are copied into the project are only reported
+  if the project enables a feature that needs them
+
 ## [0.1.1] - 2026-12-26
 
 ### Changed

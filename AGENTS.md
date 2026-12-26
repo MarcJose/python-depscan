@@ -115,6 +115,7 @@ Rules for transitive scanning:
 - If a lock file exists, `_expand_dependency()` takes the dependencies from it and downloads nothing.
 - `CargoGraph` leaves out crates that are never built. It must not miss a used one, so whatever is not certain
   counts as used. Compare changes with `cargo tree --workspace --all-features --target all`.
+  All features of the project's crates count, except those of copies, see `Workspace.is_crate_copy()`.
 - `scan()` raises `ParseError` if a project file cannot be read. The CLI then exits with 1.
 - `scan()` returns only the direct dependencies of one file and never recurses. The queue in
   `scan_project()` does the expansion and enforces `max_depth`.

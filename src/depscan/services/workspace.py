@@ -9,7 +9,7 @@ up would send their names to public registries, where a different package can ha
 """
 
 import os
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import NamedTuple
@@ -87,6 +87,7 @@ class Workspace:
         self._files = {Path(os.path.normpath(path.absolute())) for path in files}
         self._npm: list[_NpmWorkspace] | None = None
         self._maven: dict[Path, dict[tuple[str, str], Path]] | None = None
+        self._crate_paths: dict[str, set[Path]] | None = None
 
     def is_npm_member(
         self, file_path: Path, name: str, version: str, locked: str | None = None
@@ -156,6 +157,97 @@ class Workspace:
             True if the Cargo.toml of the crate is scanned
         """
         return self._is_in_directory(file_path, name, version, "Cargo.toml")
+
+    def is_crate_copy(self, file_path: Path, lock_path: Path) -> bool:
+        """
+        Check whether a crate in the project is a copy that is only built for other crates
+
+        Cargo enables only those features of it that they request. In doubt, it is not a copy.
+
+        Args:
+            file_path: Path to the Cargo.toml of the crate
+            lock_path: Path to the lock file that contains the crate
+
+        Returns:
+            True if it has another license than the project, is not a member of its workspace, and
+            is the only crate to which the paths in the project refer with this name
+        """
+        path = self._get_directory(file_path) / file_path.name
+        root = next(
+            (item for item in path.parent.parents if item.resolve() == lock_path.parent.resolve()),
+            None,
+        )
+        if root is None or path not in self._files or root / "Cargo.toml" not in self._files:
+            return False
+        try:
+            data, project = self._read(path), self._read(root / "Cargo.toml")
+            if "workspace" in data or "workspace" in as_table(data.get("package")):
+                return False
+            if "workspace" in project and not self._is_excluded_crate(path.parent, root, project):
+                return False
+            inherited = as_table(as_table(project.get("workspace")).get("package")).get("license")
+            own = self._get_license(root / "Cargo.toml") or inherited
+            license_name = self._get_license(path)
+            if not own or not license_name or license_name == own:
+                return False
+            if self._crate_paths is None:
+                self._crate_paths = self._read_crate_paths()
+        except ValueError:
+            return False
+        return self._crate_paths.get(self._get_name(path)) == {path}
+
+    @staticmethod
+    def _is_excluded_crate(directory: Path, root: Path, project: Table) -> bool:
+        """Check whether a crate in the directory of a workspace is certainly not a member"""
+        workspace = as_table(project.get("workspace"))
+        excluded = [_join(root, as_text(item)) for item in as_list(workspace.get("exclude"))]
+        if not any(item is not None and directory.is_relative_to(item) for item in excluded):
+            return False
+        members = [as_text(item) for item in as_list(workspace.get("members"))]
+        # Members have priority. Patterns can also match directories above the crate
+        directories = [directory, *directory.parents]
+        return not any(Workspace._is_included(item, root, members) for item in directories)
+
+    def _read_crate_paths(self) -> dict[str, set[Path]]:
+        """
+        Get the paths of all crates in directories to which the project refers, by their names
+
+        Returns:
+            Paths of the Cargo.toml files. Empty if Cargo could use other ones
+        """
+        result: dict[str, set[Path]] = {}
+        for file_path in self._files:
+            if file_path.name != "Cargo.toml":
+                continue
+            directory = file_path.parent
+            for name in ("config.toml", "config"):
+                config = directory / ".cargo" / name
+                if config.is_symlink() or config.exists():
+                    settings = parse_toml(read_text(config)) if not config.is_symlink() else None
+                    if settings is None or "patch" in settings or "paths" in settings:
+                        return {}
+            for key, spec in self._find_crates(self._read(file_path)):
+                if "path" not in spec:
+                    continue
+                target = _join(directory, as_text(spec["path"]))
+                if target is None:
+                    return {}
+                name = as_text(spec.get("package")) or key
+                result.setdefault(name, set()).add(target / "Cargo.toml")
+        return result
+
+    @staticmethod
+    def _find_crates(manifest: Table) -> Iterator[tuple[str, Table]]:
+        """Find all specifications of crates in a Cargo.toml"""
+        tables = [as_table(item) for item in as_table(manifest.get("patch")).values()]
+        tables += [as_table(manifest.get("replace"))]
+        targets = [as_table(item) for item in as_table(manifest.get("target")).values()]
+        for parent in (manifest, as_table(manifest.get("workspace")), *targets):
+            tables += [as_table(value) for key, value in parent.items() if "dependencies" in key]
+        for table in tables:
+            for key, spec in table.items():
+                if isinstance(spec, dict):
+                    yield key.partition(":")[0], as_table(spec)
 
     def _is_foreign(self, file_path: Path, target: Path) -> bool:
         """
