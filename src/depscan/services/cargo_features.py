@@ -195,15 +195,21 @@ def select_dependencies(
 class CargoGraph:
     """Used dependencies of all crates in the lock files of the scanned project"""
 
-    def __init__(self, read_crate: Callable[[CargoLock, Table], Crate | None]) -> None:
+    def __init__(
+        self,
+        read_crate: Callable[[CargoLock, Table], Crate | None],
+        prepare: Callable[[list[CargoLock]], None] = lambda _: None,
+    ) -> None:
         """
         Initialize the graph
 
         Args:
             read_crate: Reads the features of a crate in a lock file that is not from a directory,
                 None if they are not known
+            prepare: Called with all lock files before the first crate is read
         """
         self._read_crate = read_crate
+        self._prepare = prepare
         # Several crates of a workspace have the same lock file
         self._projects: dict[Path, list[tuple[CargoLock, Crate]]] = {}
         self._used: list[tuple[CargoLock, dict[CrateKey, set[CrateKey]]]] | None = None
@@ -250,6 +256,7 @@ class CargoGraph:
         """Resolve the features in all lock files, unless this has been done"""
         if self._used is None:
             self._enabled = {}
+            self._prepare([projects[0][0] for projects in self._projects.values() if projects])
             self._used = [
                 (projects[0][0], self._resolve(projects))
                 for projects in self._projects.values()

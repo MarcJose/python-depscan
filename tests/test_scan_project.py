@@ -550,3 +550,14 @@ def test_symlinks_within_the_project_are_read(make_scanner: Any, tmp_path: Path)
 
     assert [dep.name for dep in scanner.scan_project(project)] == ["a"]
     assert scanner.failed_files == []
+
+
+def test_default_depth_without_lock_file(make_scanner: Any, make_project: Any) -> None:
+    graph = {"a": ["b"], "b": ["c"], "c": ["d"], "d": ["e"], "e": []}
+    scanner = make_scanner(graph, max_depth=None)
+
+    (found,) = scanner.scan_project(make_project("package.json", ["a"]))
+
+    assert found.dependencies[0].dependencies[0].name == "c"
+    assert found.dependencies[0].dependencies[0].dependencies == []
+    assert {item.name for item in scanner.cut_off} == {"c"}

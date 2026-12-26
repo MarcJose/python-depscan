@@ -13,7 +13,7 @@ from types import FrameType
 
 import requests
 
-from depscan.config import Config
+from depscan.config import DEFAULT_DEPTH, MAX_LOCKED_DEPTH, Config
 from depscan.config_loader import find_config, load_arguments, load_registries
 from depscan.dependency_scanner import DependencyScanner
 from depscan.exceptions import DepscanError
@@ -49,7 +49,7 @@ class Arguments(argparse.Namespace):
     project_path: str
     output_dir: str
     skip_dev: bool
-    max_depth: int
+    max_depth: int | None
     format: str
     db_path: str | None
     optimize_db: bool
@@ -113,11 +113,13 @@ def _check_licenses(
 
 
 def _report_vulnerabilities(
-    args: Arguments, config: Config, affected: list[Dependency], unchecked: set[Dependency]
+    args: Arguments, config: Config, report: VulnerabilityReport, unchecked: set[Dependency]
 ) -> bool:
     """Print and export vulnerabilities and return whether they reach the given severity"""
+    affected = report.affected
     found = [item for package in affected for item in package.vulnerabilities or []]
-    print(f"Vulnerabilities: {len(found)} in {len(affected)} packages")
+    packages = f"{len(affected)} of {report.checked}" if affected else str(report.checked)
+    print(f"Vulnerabilities: {len(found)} in {packages} checked packages")
     for package in affected:
         print(printable(f"  {package.name}@{package.version} ({package.scope.value}):"))
         for item in package.vulnerabilities or []:
@@ -201,7 +203,10 @@ def _create_parser() -> argparse.ArgumentParser:
     )
 
     parser.add_argument(
-        "--max-depth", type=int, default=3, help="Maximum depth for dependency scanning"
+        "--max-depth",
+        type=int,
+        help="Maximum depth for dependency scanning (default: lock files are followed to the end, "
+        f"other dependencies up to depth {DEFAULT_DEPTH})",
     )
 
     parser.add_argument(
@@ -452,7 +457,7 @@ def main() -> int:
         parser.error(str(e))
 
     # Increase recursion limits
-    sys.setrecursionlimit(max(1000, args.max_depth * 5))
+    sys.setrecursionlimit(max(1000, (args.max_depth or MAX_LOCKED_DEPTH) * 5))
     signal.signal(signal.SIGTERM, _interrupt)
 
     # Set up logger
@@ -476,7 +481,7 @@ def main() -> int:
         # Before the export, which contains the vulnerabilities
         vulnerability_check = args.check_vulnerabilities or args.fail_on_vulnerability is not None
         check_failed = False
-        report = VulnerabilityReport([], [])
+        report = VulnerabilityReport([], [], 0)
         if vulnerability_check and not scanner.interrupted:
             try:
                 report = scanner.vulnerability_service.check(dependencies)
@@ -499,9 +504,12 @@ def main() -> int:
                 file=sys.stderr,
             )
         if scanner.cut_off:
+            limit = f"--max-depth {args.max_depth}"
+            if args.max_depth is None:
+                limit = "the default depth without lock file, see --max-depth"
             print(
                 f"The dependencies of {len(scanner.cut_off)} packages are missing because of "
-                f"--max-depth {args.max_depth}",
+                f"{limit}",
                 file=sys.stderr,
             )
         if scanner.excluded:
@@ -517,7 +525,7 @@ def main() -> int:
             exit_code = exit_code or EXIT_CIRCULAR
         if vulnerability_check and not scanner.interrupted and not check_failed:
             unchecked = {*report.unchecked, *scanner.incomplete}
-            has_issue = _report_vulnerabilities(args, config, report.affected, unchecked)
+            has_issue = _report_vulnerabilities(args, config, report, unchecked)
             if args.fail_on_vulnerability is not None and not args.allow_unchecked:
                 has_issue = has_issue or bool(unchecked or scanner.cut_off)
             exit_code = EXIT_VULNERABILITY if has_issue else exit_code

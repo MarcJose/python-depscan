@@ -56,7 +56,8 @@ depscan /path/to/project --db-path ./dependencies.db --optimize-db
 - `project_path`: Path to the project directory to scan
 - `--output-dir`: Directory where scan results are saved (default: ./dependency_scan_results)
 - `--skip-dev`: Skip development dependencies
-- `--max-depth`: Maximum depth for dependency scanning (default: 3)
+- `--max-depth`: Maximum depth for dependency scanning. By default, lock files are followed to the end, and
+  other dependencies up to depth 3, since their versions are estimates
 - `--format`: Output format, see below (default: json)
 - `--db-path`: Path to SQLite database file for caching dependency information
 - `--cache-days`: Maximum age of cached data in days (default: 30); 0 updates everything
@@ -389,7 +390,6 @@ from depscan.utils.logger import Logger
 config = Config(
     output_dir=Path("./results"),
     skip_dev_dependencies=False,
-    max_depth=3,
     db_path=Path("./dependencies.db"),  # Optional: Use database caching
 )
 
@@ -420,7 +420,7 @@ for project in ~/projects/*/; do
 done
 ```
 
-Entries are used for 30 days after they were retrieved, see `--cache-days`. Some requests are still needed,
+The database also keeps the features of crates on crates.io. Entries are used for 30 days after they were retrieved, see `--cache-days`. Some requests are still needed,
 for example to find the newest version for a range. Packages from directories, branches and tags, snapshots
 and packages without known license are not stored. `--optimize-db` removes old entries.
 

@@ -85,7 +85,7 @@ def make_scanner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ScannerFact
 
     def factory(
         graph: Graph,
-        max_depth: int = 3,
+        max_depth: int | None = 3,
         downloads: list[str] | None = None,
         db_path: Path | None = None,
     ) -> DependencyScanner:

@@ -7,6 +7,7 @@ HTTP client shared by all services.
 It applies the configured timeout, retries temporary failures and limits the request rate per host.
 """
 
+import threading
 import time
 from collections.abc import Callable, Iterator
 from urllib.parse import urlsplit
@@ -69,6 +70,8 @@ class HttpClient:
         self.authorize = authorize
         self.is_offline = is_offline
         self._last_request: dict[str, float] = {}
+        # Requests can be sent by several threads
+        self._lock = threading.Lock()
 
     def get(self, url: str, accept: str | None = None) -> requests.Response:
         """
@@ -175,9 +178,10 @@ class HttpClient:
     def _wait_for_host(self, host: str) -> None:
         """Wait until the next request to a host is allowed"""
         interval = max(self.interval, HOST_INTERVALS.get(host, 0.0))
-        last = self._last_request.get(host)
-        if interval and last is not None:
-            remaining = last + interval - time.monotonic()
-            if remaining > 0:
-                time.sleep(remaining)
-        self._last_request[host] = time.monotonic()
+        with self._lock:
+            now = time.monotonic()
+            last = self._last_request.get(host)
+            start = max(now, last + interval) if interval and last is not None else now
+            self._last_request[host] = start
+        if start > now:
+            time.sleep(start - now)

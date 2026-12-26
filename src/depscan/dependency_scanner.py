@@ -18,7 +18,7 @@ from typing import NamedTuple
 
 import requests
 
-from depscan.config import Config
+from depscan.config import DEFAULT_DEPTH, MAX_LOCKED_DEPTH, Config
 from depscan.exceptions import ParseError
 from depscan.models.dependency import Dependency, LicenseSource, ProjectType, Scope
 from depscan.scanners.base_scanner import BaseScanner
@@ -111,7 +111,7 @@ class DependencyScanner:
         )
         crates_index = CratesIndex(http, registries)
         self.crates_index = crates_index
-        self.cargo_graph = CargoGraph(self._read_locked_crate)
+        self.cargo_graph = CargoGraph(self._read_locked_crate, self._prefetch_crates)
         npm_index = NpmIndex(http, self.logger, registries)
         pom_service = PomService(self.logger, http, registries)
         self.pom_service = pom_service
@@ -156,6 +156,7 @@ class DependencyScanner:
                 get_variant=registries.get_variant,
                 max_age_days=config.cache_days,
             )
+            crates_index.cache = self.db_service
 
         # Initialize scanners
         self.npm_scanner = NPMScanner(
@@ -284,7 +285,7 @@ class DependencyScanner:
 
         self.excluded = set()
         self._other_registries = []
-        self.cargo_graph = CargoGraph(self._read_locked_crate)
+        self.cargo_graph = CargoGraph(self._read_locked_crate, self._prefetch_crates)
         self.nuget_registry.frameworks.clear()
 
         try:
@@ -404,8 +405,11 @@ class DependencyScanner:
             for dep in dependencies:
                 if dep in queued_deps:
                     continue
-                if depth >= self.config.max_depth:
-                    locked = context.lock.children(dep.name, dep.version) if context.lock else None
+                locked = context.lock.children(dep.name, dep.version) if context.lock else None
+                max_depth = self.config.max_depth
+                if max_depth is None:
+                    max_depth = DEFAULT_DEPTH if locked is None else MAX_LOCKED_DEPTH
+                if depth >= max_depth:
                     if locked != [] or self.cargo_graph.has_children(dep.name, dep.version):
                         self.cut_off.add(dep)
                     continue
@@ -817,6 +821,24 @@ class DependencyScanner:
                 if self.db_service and use_cache and is_fixed:
                     self.db_service.store_dependency(dependency, includes_dev=False)
                 break
+
+    def _prefetch_crates(self, locks: list[CargoLock]) -> None:
+        """Read the features of all public crates in lock files at the same time"""
+
+        def report(count: int, total: int) -> None:
+            if count % 100 == 0 or count == total:
+                self.logger.info(f"Read the features of {count} of {total} crates")
+
+        keys = {
+            lock.get_key(entry) for lock in locks for entry in lock.entries() if "source" in entry
+        }
+        public = {
+            (name, version)
+            for name, version in keys
+            if not version.startswith("git:")
+            and all(lock.is_public(name, version) is not False for lock in locks)
+        }
+        self.crates_index.prefetch(public, report)
 
     def _read_locked_crate(self, lock: CargoLock, entry: Table) -> Crate | None:
         """Read the features of a crate from its registry or repository, None if not known"""
