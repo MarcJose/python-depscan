@@ -1,0 +1,130 @@
+# SPDX-FileCopyrightText: 2025 Marc Jose <marc@hahn-jose.de>
+# SPDX-License-Identifier: MIT
+
+[build-system]
+requires = ["hatchling>=1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "depscan"
+version = "0.1.0"
+description = "Scan JavaScript, Rust, Java, Python, .NET and PHP projects for dependencies and license information"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Marc Jose", email = "marc@hahn-jose.de" }]
+keywords = ["dependencies", "licenses", "sbom", "cyclonedx", "spdx", "vulnerabilities"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Topic :: Software Development :: Quality Assurance",
+  "Typing :: Typed",
+]
+dependencies = [
+  "defusedxml>=0.7.1",
+  "packaging>=24.0",
+  "PyYAML>=6.0.2",
+  "requests>=2.34.2",
+]
+
+[project.urls]
+Repository = "https://github.com/MarcJose/python-depscan"
+Changelog = "https://github.com/MarcJose/python-depscan/blob/main/CHANGELOG.md"
+
+[project.scripts]
+depscan = "depscan.main:main"
+
+[dependency-groups]
+dev = [
+  "mypy>=2.5",
+  "pytest>=9.2",
+  "pytest-cov>=7.1",
+  "ruff>=0.17.8",
+  "types-defusedxml>=0.7.0.20261226",
+  "types-PyYAML>=6.0.12",
+  "types-requests>=2.33.0.20261030",
+]
+
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/tests", "/CHANGELOG.md"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/depscan"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["B", "D", "E", "F", "I", "RUF", "S", "SIM", "UP", "W"]
+ignore = [
+  # Overridden methods and constructors are described where they are declared.
+  "D102",
+  "D105",
+  "D107",
+  # The summary starts on the second line and has no period.
+  "D212",
+  "D415",
+  # Tokens of parsers are not passwords.
+  "S105",
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["D", "E501", "S"]
+"tools/*" = ["D", "S603", "S607"]
+
+[tool.mypy]
+files = ["src"]
+python_version = "3.11"
+warn_unused_configs = true
+disallow_any_unimported = true
+disallow_any_expr = true
+disallow_any_decorated = true
+disallow_any_explicit = true
+disallow_any_generics = true
+disallow_subclassing_any = true
+disallow_untyped_calls = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+disallow_untyped_decorators = true
+strict_optional = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+warn_no_return = true
+warn_return_any = true
+warn_unreachable = true
+ignore_errors = false
+allow_untyped_globals = false
+allow_redefinition = false
+extra_checks = true
+implicit_reexport = true
+strict_concatenate = true
+strict_equality = true
+strict = true
+show_error_context = true
+show_column_numbers = true
+show_error_code_links = true
+hide_error_codes = false
+pretty = true
+color_output = true
+error_summary = true
+show_absolute_path = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = ["--strict-config", "--strict-markers"]
+xfail_strict = true
+
+[tool.coverage.run]
+branch = true
+source = ["depscan"]
+
+[tool.coverage.report]
+exclude_also = ['if __name__ == "__main__":', "if TYPE_CHECKING:"]
