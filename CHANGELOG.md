@@ -2,6 +2,19 @@
 
 All notable changes to python-depscan. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Cargo: crates in `Cargo.lock` that no enabled feature needs are no longer reported, because Cargo never
+  builds them
+
+### Fixed
+
+- Cargo: crates that a project requires from a Git repository are read at the commit in `Cargo.lock`
+  instead of the newest one, whose optional dependencies were reported as well
+- Cargo: the dependencies of a crate that occurs in several lock files are complete
+
 ## [0.1.0] - 2026-12-26
 
 The first public version.

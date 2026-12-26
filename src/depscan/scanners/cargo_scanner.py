@@ -18,6 +18,7 @@ from depscan.exceptions import ParseError
 from depscan.models.dependency import Dependency, ProjectType, Scope
 from depscan.scanners.base_scanner import BaseScanner
 from depscan.services.cargo_config import CRATES_IO_URL, CargoConfig, normalize_index
+from depscan.services.cargo_features import Crate, read_manifest
 from depscan.services.clone_service import CloneService
 from depscan.services.license_service import LicenseService
 from depscan.services.lock_files import CargoLock, LockFile, find_cargo_lock
@@ -121,6 +122,20 @@ class CargoScanner(BaseScanner):
             except (ValueError, OSError) as e:
                 raise ParseError(f"Could not read the configuration of {file_path}: {e}") from e
         return lock
+
+    def read_crate(self, file_path: Path) -> Crate:
+        """
+        Read the features and dependencies of a crate of the project
+
+        Args:
+            file_path: Path to the Cargo.toml file
+
+        Returns:
+            Features and dependencies
+        """
+        data = parse_toml(read_text(file_path))
+        workspace_deps = self._find_workspace_dependencies(file_path, data)
+        return read_manifest(data, workspace_deps, file_path.resolve())
 
     def find_uncertain(self, file_path: Path) -> Callable[[str], bool]:
         """Check the registries, which Cargo selects separately for each dependency"""

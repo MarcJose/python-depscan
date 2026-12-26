@@ -240,6 +240,10 @@ If a lock file exists, the report contains the exact installed versions. Support
 `composer.lock`. Those of npm, Yarn, pnpm, Bun, Cargo and uv can also be in the root
 of a workspace. Exact versions in Python requirements files apply to all dependencies.
 
+`Cargo.lock` also contains crates that no enabled feature needs. They are never built, so they are not
+reported. All features of the project itself and all target platforms count as enabled, and if the features
+of a crate are not known, for example because it is from a private registry, everything it requires is reported.
+
 The binary format `bun.lockb` is not supported; `bun install --save-text-lockfile` converts it.
 
 Without a lock file, the report contains the versions that a new installation would use today. They can

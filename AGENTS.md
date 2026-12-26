@@ -69,6 +69,7 @@ All paths are below `src/depscan/`.
 | `services/registry_settings.py` | Private registries, Git servers and access data |
 | `services/npm_index.py` | Resolves npm aliases, version ranges and tags with the registry |
 | `services/crates_index.py` | Indexes of crates.io and private Cargo registries, manifests of crates |
+| `services/cargo_features.py` | `CargoGraph`: crates in `Cargo.lock` that the enabled features need |
 | `services/cargo_config.py` | Registries in `.cargo/config.toml`, and those that replace others |
 | `services/python_index.py` | Simple API of private Python indexes, metadata from wheels |
 | `services/pypi_service.py` | Resolves Python versions, reads licenses and requirements from PyPI |
@@ -112,6 +113,8 @@ each one and fetches licenses, then a queue downloads and scans transitive depen
 Rules for transitive scanning:
 
 - If a lock file exists, `_expand_dependency()` takes the dependencies from it and downloads nothing.
+- `CargoGraph` leaves out crates that are never built. It must not miss a used one, so whatever is not certain
+  counts as used. Compare changes with `cargo tree --workspace --all-features --target all`.
 - `scan()` raises `ParseError` if a project file cannot be read. The CLI then exits with 1.
 - `scan()` returns only the direct dependencies of one file and never recurses. The queue in
   `scan_project()` does the expansion and enforces `max_depth`.

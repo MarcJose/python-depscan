@@ -111,6 +111,24 @@ class CratesIndex:
                     kinds.setdefault(name, set()).add(as_text(dependency.get("kind"), "normal"))
         return {name for name, found in kinds.items() if found - {"dev"} == {"build"}}
 
+    def get_entry(self, crate_name: str, version: str) -> Table | None:
+        """
+        Get the entry of a published version
+
+        Args:
+            crate_name: Name of the Cargo crate
+            version: Exact version
+
+        Returns:
+            Entry or None if the version is not published
+
+        Raises:
+            ValueError: If the crate name is invalid
+            requests.RequestException: If the index cannot be read
+        """
+        entries = self._get_entries(crate_name)
+        return next((entry for entry in entries if entry["vers"] == version), None)
+
     def _get_entries(self, crate_name: str) -> list[Table]:
         """Get the index entries of all versions of a crate"""
         return self._get_crate(crate_name).entries

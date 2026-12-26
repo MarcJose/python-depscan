@@ -13,6 +13,7 @@ import re
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from urllib.parse import unquote
 
 from depscan.exceptions import ParseError
 from depscan.models.dependency import Scope
@@ -305,14 +306,16 @@ class YarnLock(LockFile):
 class CargoLock(LockFile):
     """Cargo.lock"""
 
-    def __init__(self, data: Table, package: str) -> None:
+    def __init__(self, data: Table, package: str, path: Path = Path()) -> None:
         """
         Initialize the lock file
 
         Args:
             data: Content of the lock file
             package: Name of the project
+            path: Path to the lock file
         """
+        self.path = path
         # Finds the registry that replaces another one
         self.resolve_index: Callable[[str], str] = normalize_index
         self._packages: dict[str, list[Table]] = {}
@@ -334,7 +337,15 @@ class CargoLock(LockFile):
             return "git:" + strip_credentials(source[4:])
         return as_text(entry["version"])
 
-    def _dependencies(self, entry: Table) -> list[Table]:
+    def entries(self) -> list[Table]:
+        """Get the entries of all crates"""
+        return [entry for entries in self._packages.values() for entry in entries]
+
+    def get_key(self, entry: Table) -> tuple[str, str]:
+        """Get the name and version of a crate as in the dependencies of others"""
+        return as_text(entry["name"]), self._version(entry)
+
+    def find_dependencies(self, entry: Table) -> list[Table]:
         """Resolve references such as "name", "name version" or "name version (source)"."""
         result: list[Table] = []
         for reference in as_list(entry.get("dependencies")):
@@ -349,18 +360,40 @@ class CargoLock(LockFile):
         return result
 
     def direct(self, name: str, requirement: str) -> str | None:
-        if self.project is None or requirement.startswith(("path:", "git:")):
+        if self.project is None or requirement.startswith("path:"):
             return None
+        if requirement.startswith("git:"):
+            return self._find_repository(name, requirement)
         # Crates can be replaced by others with [patch]
         versions = {
             as_text(entry["version"]): self._version(entry)
-            for entry in self._dependencies(self.project)
+            for entry in self.find_dependencies(self.project)
             if entry["name"] == name
         }
         if len(versions) == 1:
             return next(iter(versions.values()))
         selected = select_version(requirement, list(versions))
         return versions[selected] if selected else None
+
+    def _find_repository(self, name: str, requirement: str) -> str | None:
+        """Get the version with the commit of a direct dependency from a Git repository"""
+
+        def normalize(url: str, revision: str) -> tuple[str, str]:
+            url = strip_credentials(url).rstrip("/").removesuffix(".git")
+            return url, unquote(revision)
+
+        # The lock file contains "git+url?branch=main#commit", the requirement "git:url#branch=main"
+        url, _, revision = requirement.removeprefix("git:").partition("#")
+        wanted = normalize(url, revision)
+        versions: list[str] = []
+        for entry in self.find_dependencies(self.project) if self.project else []:
+            source = as_text(entry.get("source"))
+            url, _, revision = source.partition("#")[0].removeprefix("git+").partition("?")
+            # A lock file must not replace the repository, so another one is not accepted
+            is_same = source.startswith("git+") and normalize(url, revision) == wanted
+            if entry["name"] == name and is_same:
+                versions.append(self._version(entry))
+        return versions[0] if len(versions) == 1 else None
 
     def children(self, name: str, version: str) -> list[LockedDependency] | None:
         if version.startswith("path:"):
@@ -370,7 +403,7 @@ class CargoLock(LockFile):
                 # The lock file does not tell build dependencies from others
                 return [
                     (as_text(child["name"]), self._version(child), Scope.RUNTIME)
-                    for child in self._dependencies(entry)
+                    for child in self.find_dependencies(entry)
                 ]
         return None
 
@@ -441,7 +474,7 @@ def find_cargo_lock(manifest: Path) -> LockFile | None:
             continue
         try:
             package = as_text(as_table(parse_toml(_read(manifest)).get("package")).get("name"))
-            lock = CargoLock(parse_toml(_read(path)), package)
+            lock = CargoLock(parse_toml(_read(path)), package, path)
         except (ValueError, KeyError, RecursionError) as e:
             raise ParseError(f"Could not read {path}: {e}") from e
         if lock.project is not None:
