@@ -241,7 +241,9 @@ If a lock file exists, the report contains the exact installed versions. Support
 of a workspace. Exact versions in Python requirements files apply to all dependencies.
 
 `Cargo.lock` also contains crates that no enabled feature needs. They are never built, so they are not
-reported. All features of the project itself and all target platforms count as enabled, and if the features
+reported. All features of the project itself and all target platforms count as enabled. Of a third-party
+crate that is copied into the project, only the requested features count. Such a copy has another license
+than the project, and is not a member of its workspace. If the features
 of a crate are not known, for example because it is from a private registry, everything it requires is reported.
 
 The binary format `bun.lockb` is not supported; `bun install --save-text-lockfile` converts it.
