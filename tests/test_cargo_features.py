@@ -60,7 +60,11 @@ def index(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[dict[str, Any]]]:
 
     def get(url: str, **_: Any) -> requests.Response:
         response = requests.Response()
-        entries = crates.get(url.rpartition("/")[2]) if "index.crates.io" in url else None
+        entries = (
+            crates.get(url.rpartition("/")[2])
+            if url.startswith("https://index.crates.io/")
+            else None
+        )
         response.status_code = 200 if entries else 404
         response._content = "\n".join(map(json.dumps, entries or [])).encode()
         return response
