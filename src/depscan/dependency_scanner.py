@@ -30,6 +30,7 @@ from depscan.scanners.maven_scanner import MavenScanner
 from depscan.scanners.npm_scanner import NPMScanner
 from depscan.scanners.python_scanner import PythonScanner
 from depscan.scanners.registry_scanner import RegistryScanner
+from depscan.services.cargo_features import CargoGraph, Crate, read_index_entry, read_manifest
 from depscan.services.clone_service import CloneService
 from depscan.services.compliance_service import expand
 from depscan.services.composer_registry import ComposerRegistry
@@ -39,7 +40,7 @@ from depscan.services.export_service import WRITERS, write_license_texts
 from depscan.services.git_service import GitService
 from depscan.services.license_service import LicenseService
 from depscan.services.local_packages import LocalPackages, is_local
-from depscan.services.lock_files import LockFile
+from depscan.services.lock_files import CargoLock, LockFile
 from depscan.services.npm_index import NpmIndex, split_alias
 from depscan.services.nuget_registry import NuGetRegistry
 from depscan.services.pom_service import PomService
@@ -47,7 +48,7 @@ from depscan.services.pypi_service import PyPIService
 from depscan.services.report_graph import Report
 from depscan.services.vulnerability_service import VulnerabilityService
 from depscan.services.workspace import Workspace
-from depscan.utils.data import MAX_FILE_SIZE, as_table, as_text, parse_json, read_text
+from depscan.utils.data import MAX_FILE_SIZE, Table, as_table, as_text, parse_json, read_text
 from depscan.utils.gradle_version import is_higher
 from depscan.utils.http_client import HttpClient
 from depscan.utils.logger import Logger
@@ -110,6 +111,7 @@ class DependencyScanner:
         )
         crates_index = CratesIndex(http, registries)
         self.crates_index = crates_index
+        self.cargo_graph = CargoGraph(self._read_locked_crate)
         npm_index = NpmIndex(http, self.logger, registries)
         pom_service = PomService(self.logger, http, registries)
         self.pom_service = pom_service
@@ -282,6 +284,7 @@ class DependencyScanner:
 
         self.excluded = set()
         self._other_registries = []
+        self.cargo_graph = CargoGraph(self._read_locked_crate)
         self.nuget_registry.frameworks.clear()
 
         try:
@@ -402,7 +405,7 @@ class DependencyScanner:
                     continue
                 if depth >= self.config.max_depth:
                     locked = context.lock.children(dep.name, dep.version) if context.lock else None
-                    if locked != []:
+                    if locked != [] or self.cargo_graph.has_children(dep.name, dep.version):
                         self.cut_off.add(dep)
                     continue
                 if len(queue) >= self.config.max_queue_size:
@@ -421,6 +424,8 @@ class DependencyScanner:
                 if file_path.stat().st_size > MAX_FILE_SIZE:
                     raise ParseError(f"File is too large: {file_path}")
                 context = self._load_context(scanner, file_path)
+                if isinstance(context.lock, CargoLock):
+                    self.cargo_graph.add(context.lock, self.cargo_scanner.read_crate(file_path))
                 dependencies = scanner.scan(file_path, self.scanned_deps, context.lock)
                 dependencies = self._filter_scopes(dependencies)
                 is_uncertain = scanner.find_uncertain(file_path)
@@ -720,6 +725,8 @@ class DependencyScanner:
             lock: Lock file of the project
         """
         locked = lock.children(dependency.name, dependency.version) if lock else None
+        if locked is not None and isinstance(lock, CargoLock):
+            locked = self.cargo_graph.children(dependency.name, dependency.version)
         if locked is not None:
             is_public = lock is not None and lock.is_public(dependency.name, dependency.version)
             build = self._find_build_dependencies(dependency) if is_public else set()
@@ -784,6 +791,27 @@ class DependencyScanner:
                 if self.db_service and use_cache and is_fixed:
                     self.db_service.store_dependency(dependency, includes_dev=False)
                 break
+
+    def _read_locked_crate(self, lock: CargoLock, entry: Table) -> Crate | None:
+        """Read the features of a crate from its registry or repository, None if not known"""
+        name, version = lock.get_key(entry)
+        try:
+            if version.startswith("git:"):
+                package = self.git_service.get_package(name, version, ProjectType.CARGO)
+                if package is None:
+                    return None
+                workspace = as_table(package.manifest.get("workspace"))
+                return read_manifest(package.manifest, as_table(workspace.get("dependencies")))
+            if not lock.is_public(name, version):
+                return None
+            published = self.crates_index.get_entry(name, version)
+            # A private registry can contain another crate with this name
+            if published is None or published.get("cksum") != entry.get("checksum"):
+                return None
+            return read_index_entry(published)
+        except (ValueError, KeyError, requests.RequestException) as e:
+            self.logger.warning(f"Could not read the features of {name}: {e}")
+            return None
 
     def _find_build_dependencies(self, dependency: Dependency) -> set[str]:
         """Find the crates only needed to build another one, which Cargo.lock does not contain"""
