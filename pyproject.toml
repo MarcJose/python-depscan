@@ -7,7 +7,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "depscan"
-version = "0.1.0"
+version = "0.1.1"
 description = "Scan JavaScript, Rust, Java, Python, .NET and PHP projects for dependencies and license information"
 readme = "README.md"
 requires-python = ">=3.11"

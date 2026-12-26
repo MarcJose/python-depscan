@@ -3,4 +3,4 @@
 
 """Dependency Scanner - Analyze dependencies in multiple project types"""
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
