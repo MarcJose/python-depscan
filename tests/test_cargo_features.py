@@ -259,3 +259,41 @@ def test_commits_of_several_branches(tmp_path: Path, index: dict[str, Any]) -> N
     found = scanner.scan_project(tmp_path)
 
     assert [item.version[-1] for item in found] == ["a", "b"]
+
+
+def test_other_repository_in_lock_file_is_not_accepted(
+    tmp_path: Path, index: dict[str, Any]
+) -> None:
+    source = f"git+https://git.example.com/other#{'a' * 40}"
+    (tmp_path / "Cargo.toml").write_text(
+        '[package]\nname = "x"\n[dependencies]\ngg = { git = "https://git.example.com/g" }\n'
+    )
+    (tmp_path / "Cargo.lock").write_text(locked("x", "gg", source="") + locked("gg", source=source))
+
+    scanner = DependencyScanner(Config(tmp_path / "out"), Logger("CRITICAL"))
+    (found,) = scanner.scan_project(tmp_path)
+
+    assert found.version == "git:https://git.example.com/g"
+
+
+@pytest.mark.parametrize("requirement, expected", [("^2", {"bb"}), ("^3", {"bb", "nested"})])
+def test_versions_without_declaration_are_reported(
+    tmp_path: Path, index: dict[str, Any], requirement: str, expected: set[str]
+) -> None:
+    """Only a version that belongs to an unused dependency is left out."""
+    unused = dep("other", package="bb", req=requirement, optional=True)
+    index["aa"] = [entry("aa", dep("bb"), unused)]
+    index["bb"] = [entry("bb"), entry("bb", dep("nested"), version="2.0.0")]
+    files = {
+        "Cargo.toml": '[package]\nname = "x"\n[dependencies]\naa = "1"\n',
+        "Cargo.lock": locked("x", "aa", source="")
+        + locked("aa", "bb 1.0.0", "bb 2.0.0")
+        + locked("bb")
+        + locked("bb", "nested", version="2.0.0")
+        + locked("nested"),
+    }
+
+    result = scan(tmp_path, files)
+
+    assert result["aa"] == {"bb"}
+    assert {name for names in result.values() for name in names} == expected

@@ -11,6 +11,7 @@ the project, all target platforms, and everything required by crates whose featu
 See https://doc.rust-lang.org/cargo/reference/features.html
 """
 
+import os
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import NamedTuple
@@ -113,13 +114,15 @@ def read_manifest(
                     base = workspace_dependencies.get(key)
                     inherited = {"version": base} if isinstance(base, str) else as_table(base)
                 source = {**inherited, **spec}
+                is_elsewhere = any(key in source for key in ("git", "path", "registry"))
                 default = _has_default(inherited if spec.get("workspace") is True else spec)
                 default = default or _get_default(spec) is True
                 dependencies.append(
                     CrateDependency(
                         key=key,
                         name=as_text(source.get("package"), key),
-                        requirement=as_text(source.get("version")),
+                        # The version does not tell which crate is from another source
+                        requirement="" if is_elsewhere else as_text(source.get("version")),
                         features=(
                             *(["default"] if default else []),
                             *_to_names(inherited.get("features")),
@@ -316,23 +319,41 @@ class CargoGraph:
             return [(lock.get_key(child), {ALL_FEATURES}, None) for child in locked]
 
         result: list[tuple[CrateKey, set[str], Path | None]] = []
+        used: set[CrateKey] = set()
         for item, features in select_dependencies(crate, enabled):
-            candidates = [child for child in locked if child["name"] == item.name]
-            if len(candidates) > 1:
-                versions = [as_text(child["version"]) for child in candidates]
-                selected = select_version(item.requirement, versions) if item.requirement else None
-                if selected:
-                    candidates = [child for child in candidates if child["version"] == selected]
             path = None
             if item.path and crate.file_path:
-                path = (crate.file_path.parent / item.path / "Cargo.toml").resolve()
-            for child in candidates:
+                # Not resolved, because a foreign path must not be accessed
+                path = Path(os.path.normpath(crate.file_path.parent / item.path / "Cargo.toml"))
+            for child in CargoGraph._find_locked(locked, item):
                 is_local = "source" not in child
+                used.add(lock.get_key(child))
                 result.append((lock.get_key(child), features, path if is_local else None))
 
-        # The lock file can be newer or older than the manifest
-        declared = {item.name for item in crate.dependencies}
+        # Leave out only crates that certainly belong to an unused dependency. Others can be used,
+        # for example if the lock file does not match the manifest
+        unused = {
+            lock.get_key(child)
+            for item in crate.dependencies
+            for child in CargoGraph._find_locked(locked, item, is_certain=True)
+        }
         for child in locked:
-            if child["name"] not in declared:
-                result.append((lock.get_key(child), {ALL_FEATURES}, None))
+            key = lock.get_key(child)
+            if key not in used and key not in unused:
+                result.append((key, {ALL_FEATURES}, None))
         return result
+
+    @staticmethod
+    def _find_locked(
+        locked: list[Table], item: CrateDependency, *, is_certain: bool = False
+    ) -> list[Table]:
+        """Find the crates in the lock file that a dependency can, or certainly does, refer to"""
+        candidates = [child for child in locked if child["name"] == item.name]
+        if item.requirement and (is_certain or len(candidates) > 1):
+            versions = [as_text(child["version"]) for child in candidates]
+            selected = select_version(item.requirement, versions)
+            if selected:
+                candidates = [child for child in candidates if child["version"] == selected]
+            elif is_certain:
+                return []
+        return candidates if len(candidates) == 1 or not is_certain else []

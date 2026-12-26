@@ -377,18 +377,23 @@ class CargoLock(LockFile):
 
     def _find_repository(self, name: str, requirement: str) -> str | None:
         """Get the version with the commit of a direct dependency from a Git repository"""
-        entries = self.find_dependencies(self.project) if self.project else []
-        entries = [entry for entry in entries if entry["name"] == name]
-        if len(entries) > 1:
-            # The lock file contains "git+url?branch=main#commit", the requirement "url#branch=main"
-            wanted = unquote(requirement.removeprefix("git:").replace("#", "?", 1))
-            sources = [as_text(entry.get("source")).partition("#")[0] for entry in entries]
-            entries = [
-                entry
-                for entry, source in zip(entries, sources, strict=True)
-                if unquote(source.removeprefix("git+")) == wanted
-            ]
-        return self._version(entries[0]) if len(entries) == 1 else None
+
+        def normalize(url: str, revision: str) -> tuple[str, str]:
+            url = strip_credentials(url).rstrip("/").removesuffix(".git")
+            return url, unquote(revision)
+
+        # The lock file contains "git+url?branch=main#commit", the requirement "git:url#branch=main"
+        url, _, revision = requirement.removeprefix("git:").partition("#")
+        wanted = normalize(url, revision)
+        versions: list[str] = []
+        for entry in self.find_dependencies(self.project) if self.project else []:
+            source = as_text(entry.get("source"))
+            url, _, revision = source.partition("#")[0].removeprefix("git+").partition("?")
+            # A lock file must not replace the repository, so another one is not accepted
+            is_same = source.startswith("git+") and normalize(url, revision) == wanted
+            if entry["name"] == name and is_same:
+                versions.append(self._version(entry))
+        return versions[0] if len(versions) == 1 else None
 
     def children(self, name: str, version: str) -> list[LockedDependency] | None:
         if version.startswith("path:"):
