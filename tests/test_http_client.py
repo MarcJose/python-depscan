@@ -3,6 +3,7 @@
 
 """Tests for retries and rate limits."""
 
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pytest
@@ -84,3 +85,16 @@ def test_rate_limit(
     client.get(url)
 
     assert no_waiting == [pytest.approx(delay, abs=0.05) for delay in expected]
+
+
+def test_rate_limit_applies_to_all_threads(monkeypatch: pytest.MonkeyPatch) -> None:
+    waited: list[float] = []
+    monkeypatch.setattr("time.sleep", waited.append)
+    monkeypatch.setattr("time.monotonic", lambda: 100.0)
+    respond(monkeypatch, 200, 200, 200, 200)
+    client = HttpClient(rate_limit=2, logger=Logger("CRITICAL"))
+
+    with ThreadPoolExecutor(4) as executor:
+        list(executor.map(client.get, ["https://example.com"] * 4))
+
+    assert sorted(waited) == [0.5, 1.0, 1.5]

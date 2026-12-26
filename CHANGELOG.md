@@ -8,6 +8,10 @@ All notable changes to python-depscan. The format follows [Keep a Changelog](htt
 
 - Cargo: optional dependencies of third-party crates that are copied into the project are only reported
   if the project enables a feature that needs them
+- Without `--max-depth`, lock files are followed to the end, so that no package is missing. The limit of 3
+  only applies to dependencies that no lock file contains
+- Cargo: the features of crates are requested at the same time and kept in the database (`--db-path`)
+- The summary of `--check-vulnerabilities` contains the number of checked packages
 
 ## [0.1.1] - 2026-12-26
 

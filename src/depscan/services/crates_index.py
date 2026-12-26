@@ -10,9 +10,14 @@ requirements from Cargo.toml to concrete versions.
 See https://doc.rust-lang.org/cargo/reference/registry-index.html
 """
 
+import json
 import re
-from typing import NamedTuple
+from collections.abc import Callable, Collection
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import NamedTuple, Protocol
 from urllib.parse import quote
+
+import requests
 
 from depscan.models.dependency import ProjectType
 from depscan.services.registry_settings import RegistryServer, RegistrySettings
@@ -31,6 +36,18 @@ OTHER_SOURCES = ("path:", "git:", "unknown")
 _VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
 _MANIFEST = re.compile(r"[^/]+/Cargo\.toml")
 _NOT_FOUND = (404, 410, 451)
+# The index consists of static files, which Cargo also requests at the same time
+_MAX_THREADS = 8
+
+
+class CrateCache(Protocol):
+    """Keeps published versions of crates, which never change"""
+
+    def load_crates(self, keys: Collection[tuple[str, str]]) -> dict[tuple[str, str], str]:
+        """Get the stored entries by name and version"""
+
+    def store_crates(self, entries: dict[tuple[str, str], str]) -> None:
+        """Store entries by name and version"""
 
 
 class _Crate(NamedTuple):
@@ -62,6 +79,9 @@ class CratesIndex:
         """
         self.http = http or HttpClient()
         self.settings = settings or RegistrySettings()
+        self.cache: CrateCache | None = None
+        # Entries of single versions on crates.io
+        self._published: dict[tuple[str, str], Table] = {}
         self._crates: dict[str, _Crate] = {}
         self._download_urls: dict[str, str] = {}
         self._manifests: dict[tuple[str, str], bytes] = {}
@@ -102,13 +122,12 @@ class CratesIndex:
             requests.RequestException: If the index cannot be read
         """
         kinds: dict[str, set[str]] = {}
-        for entry in self._get_entries(crate_name):
-            if entry["vers"] == version:
-                for value in as_list(entry.get("deps")):
-                    dependency = as_table(value)
-                    # Renamed dependencies contain their real name in "package"
-                    name = as_text(dependency.get("package")) or as_text(dependency.get("name"))
-                    kinds.setdefault(name, set()).add(as_text(dependency.get("kind"), "normal"))
+        entry = self.get_entry(crate_name, version) or {}
+        for value in as_list(entry.get("deps")):
+            dependency = as_table(value)
+            # Renamed dependencies contain their real name in "package"
+            name = as_text(dependency.get("package")) or as_text(dependency.get("name"))
+            kinds.setdefault(name, set()).add(as_text(dependency.get("kind"), "normal"))
         return {name for name, found in kinds.items() if found - {"dev"} == {"build"}}
 
     def get_entry(self, crate_name: str, version: str) -> Table | None:
@@ -126,8 +145,63 @@ class CratesIndex:
             ValueError: If the crate name is invalid
             requests.RequestException: If the index cannot be read
         """
+        if (crate_name, version) in self._published:
+            return self._published[crate_name, version]
         entries = self._get_entries(crate_name)
         return next((entry for entry in entries if entry["vers"] == version), None)
+
+    def prefetch(
+        self, crates: Collection[tuple[str, str]], report: Callable[[int, int], None]
+    ) -> None:
+        """
+        Read many versions from the cache or crates.io at the same time
+
+        Those that cannot be read are left out, so that get_entry() requests them again.
+
+        Args:
+            crates: Names and exact versions of crates on crates.io
+            report: Called with the number of crates that were requested, and of all to request
+        """
+        # Other registries can contain a different crate, so that nothing of them is kept
+        wanted = {
+            (name, version)
+            for name, version in crates
+            if CRATE_NAME.fullmatch(name)
+            and self.settings.find_servers(ProjectType.CARGO, name) == [None]
+        } - self._published.keys()
+        if self.cache:
+            for key, text in self.cache.load_crates(wanted).items():
+                self._published[key] = parse_json(text)
+        missing = wanted - self._published.keys()
+        names = sorted({name for name, _ in missing} - self._crates.keys())
+        if names and not self.http.is_offline:
+            report(0, len(names))
+            with ThreadPoolExecutor(_MAX_THREADS) as executor:
+                futures = [executor.submit(self._try_request, name) for name in names]
+                try:
+                    for count, _ in enumerate(as_completed(futures), start=1):
+                        report(count, len(names))
+                except BaseException:  # For example, if the user interrupts the scan
+                    executor.shutdown(wait=False, cancel_futures=True)
+                    raise
+
+        found = {
+            (name, version): entry
+            for name, version in missing
+            if name in self._crates
+            for entry in self._crates[name].entries
+            if entry["vers"] == version
+        }
+        self._published.update(found)
+        if self.cache and found:
+            self.cache.store_crates({key: json.dumps(entry) for key, entry in found.items()})
+
+    def _try_request(self, crate_name: str) -> None:
+        """Read the versions of a crate, unless this fails"""
+        try:
+            self._get_crate(crate_name)
+        except (ValueError, requests.RequestException):
+            return
 
     def _get_entries(self, crate_name: str) -> list[Table]:
         """Get the index entries of all versions of a crate"""

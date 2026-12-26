@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 import requests
 
-from depscan.config import Config
+from depscan.config import MAX_LOCKED_DEPTH, Config
 from depscan.dependency_scanner import DependencyScanner
 from depscan.models.dependency import Dependency
 from depscan.services.cargo_features import (
@@ -19,7 +19,10 @@ from depscan.services.cargo_features import (
     read_manifest,
     select_dependencies,
 )
+from depscan.services.crates_index import CratesIndex
+from depscan.services.registry_settings import RegistrySettings
 from depscan.utils.data import parse_toml
+from depscan.utils.http_client import HttpClient
 from depscan.utils.logger import Logger
 
 CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
@@ -78,7 +81,7 @@ def scan(path: Path, files: dict[str, str], **options: Any) -> dict[str, set[str
     for name, content in files.items():
         (path / name).parent.mkdir(parents=True, exist_ok=True)
         (path / name).write_text(content)
-    config = Config(path / "out", max_depth=9, **options)
+    config = Config(path / "out", **{"max_depth": 9, **options})
     result: dict[str, set[str]] = {}
 
     def collect(items: list[Dependency]) -> None:
@@ -375,3 +378,106 @@ def test_configuration_can_replace_copies(tmp_path: Path, index: dict[str, Any])
     (tmp_path / ".cargo" / "config.toml").write_text('paths = ["elsewhere"]\n')
 
     assert "off" in scan_copy(tmp_path)
+
+
+def test_features_are_kept_in_the_database(
+    tmp_path: Path, index: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    index["aa"] = [entry("aa", dep("on"), dep("off", optional=True)), entry("aa", version="2.0.0")]
+    files = {
+        "Cargo.toml": '[package]\nname = "x"\n[dependencies]\naa = "1"\n',
+        "Cargo.lock": locked("x", "aa", source="")
+        + locked("aa", "on", "off")
+        + locked("on")
+        + locked("off"),
+    }
+    first = scan(tmp_path, files, db_path=tmp_path / "cache.db")
+    index.clear()  # Without the entry, all dependencies would be reported
+
+    assert (
+        first == scan(tmp_path, files, db_path=tmp_path / "cache.db") == {"aa": {"on"}, "on": set()}
+    )
+    assert "off" in scan(tmp_path, files)
+
+    # Another crate with the same version is not accepted
+    changed = files["Cargo.lock"].replace('checksum = "aa"', 'checksum = "other"')
+    files["Cargo.lock"] = changed
+    assert "off" in scan(tmp_path, files, db_path=tmp_path / "cache.db")
+
+
+def test_private_crates_are_not_requested_or_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    requested: list[str] = []
+
+    def get(url: str, **_: Any) -> requests.Response:
+        requested.append(url)
+        response = requests.Response()
+        response.status_code = 200
+        response._content = json.dumps(entry(url.rpartition("/")[2])).encode()
+        return response
+
+    class Cache:
+        stored: dict[tuple[str, str], str] = {}  # noqa: RUF012
+
+        def load_crates(self, keys: Any) -> dict[tuple[str, str], str]:
+            assert set(keys) == {("public", "1.0.0")}
+            return {}
+
+        def store_crates(self, entries: dict[tuple[str, str], str]) -> None:
+            self.stored.update(entries)
+
+    monkeypatch.setattr(requests, "get", get)
+    settings = RegistrySettings()
+    server = object()
+    monkeypatch.setattr(
+        settings, "find_servers", lambda _, name: [None] if name == "public" else [server, None]
+    )
+    crates = CratesIndex(HttpClient(), settings)
+    crates.cache = Cache()
+
+    crates.prefetch({("public", "1.0.0"), ("private", "1.0.0"), ("../x", "1.0.0")}, lambda *_: None)
+
+    assert [url.rpartition("/")[2] for url in requested] == ["public"]
+    assert list(Cache.stored) == [("public", "1.0.0")]
+
+
+def test_failed_requests_do_not_stop_the_scan(
+    tmp_path: Path, index: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def get(url: str, **_: Any) -> requests.Response:
+        raise requests.exceptions.SSLError(url)
+
+    monkeypatch.setattr(requests, "get", get)
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    files = {
+        "Cargo.toml": '[package]\nname = "x"\n[dependencies]\naa = "1"\n',
+        "Cargo.lock": locked("x", "aa", source="") + locked("aa", "bb") + locked("bb"),
+    }
+
+    assert scan(tmp_path, files) == {"aa": {"bb"}, "bb": set()}
+
+
+def test_lock_files_are_followed_to_the_end_by_default(
+    tmp_path: Path, index: dict[str, Any]
+) -> None:
+    names = [f"crate{number}" for number in range(6)]
+    lock = locked("x", names[0], source="")
+    for name, child in zip(names, [*names[1:], ""], strict=True):
+        lock += locked(name, child) if child else locked(name)
+    files = {
+        "Cargo.toml": '[package]\nname = "x"\n[dependencies]\ncrate0 = "1"\n',
+        "Cargo.lock": lock,
+    }
+
+    assert set(scan(tmp_path, files, max_depth=None)) == set(names)
+    assert set(scan(tmp_path, files, max_depth=2)) == set(names[:2])
+
+
+def test_chains_in_lock_files_are_limited(tmp_path: Path, index: dict[str, Any]) -> None:
+    files = {
+        "Cargo.toml": '[package]\nname = "x"\n[dependencies]\nc0 = "1"\n',
+        "Cargo.lock": locked("x", "c0", source="")
+        + "".join(locked(f"c{number}", f"c{number + 1}") for number in range(300))
+        + locked("c300"),
+    }
+
+    assert len(scan(tmp_path, files, max_depth=None)) == MAX_LOCKED_DEPTH

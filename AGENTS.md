@@ -118,7 +118,8 @@ Rules for transitive scanning:
   All features of the project's crates count, except those of copies, see `Workspace.is_crate_copy()`.
 - `scan()` raises `ParseError` if a project file cannot be read. The CLI then exits with 1.
 - `scan()` returns only the direct dependencies of one file and never recurses. The queue in
-  `scan_project()` does the expansion and enforces `max_depth`.
+  `scan_project()` does the expansion and enforces `max_depth`. By default, it follows lock files to the
+  end and other dependencies up to `DEFAULT_DEPTH`.
 - `Dependency` equality and hash use only name, version and type.
 - A dependency occurring several times is listed under every parent but expanded only once, at its
   shallowest occurrence. Repeats are copies without nested dependencies (`as_reference()`), which
@@ -127,6 +128,8 @@ Rules for transitive scanning:
   files in a repository. `read_package()` returns `None` if they cannot be known without running code. Extras are
   resolved when they are requested, because a package is expanded only once for all its users.
 - `RegistryScanner` does the same for ecosystems with a `Registry` (NuGet, Composer). Prefer it for new ones.
+- `CratesIndex.prefetch()` sends requests in several threads and keeps only versions from crates.io, which never
+  change. Do not cache anything of private registries there.
 - NuGet dependencies depend on the target frameworks in `NuGetRegistry.frameworks`, so they are not cached.
 - Downloaded Gradle artifacts contain a `pom.xml`; `gradle_pom_scanner` parses it and keeps the
   `GRADLE` type.

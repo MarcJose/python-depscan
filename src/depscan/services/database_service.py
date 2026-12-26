@@ -12,7 +12,7 @@ dependencies that have already been processed.
 import random
 import sqlite3
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from pathlib import Path
 from typing import TypeVar, cast
 
@@ -177,6 +177,17 @@ class DatabaseService:
                 child_id INTEGER NOT NULL REFERENCES packages (id),
                 scope TEXT NOT NULL,
                 UNIQUE (parent_id, child_id)
+            )
+            """)
+
+            # Versions in the index of crates.io, which are needed to find the enabled features
+            cursor.execute("""
+            CREATE TABLE IF NOT EXISTS crates (
+                name TEXT NOT NULL,
+                version TEXT NOT NULL,
+                entry TEXT NOT NULL,
+                stored_at REAL NOT NULL,
+                PRIMARY KEY (name, version)
             )
             """)
 
@@ -439,6 +450,58 @@ class DatabaseService:
             self.logger.error(f"Error retrieving dependency {name}@{version} from database: {e!s}")
             return None
 
+    def load_crates(self, keys: Collection[tuple[str, str]]) -> dict[tuple[str, str], str]:
+        """
+        Retrieve versions in the index of crates.io
+
+        Args:
+            keys: Names and versions of the crates
+
+        Returns:
+            Stored entries as JSON that are not too old
+        """
+
+        def load(conn: sqlite3.Connection) -> dict[tuple[str, str], str]:
+            result: dict[tuple[str, str], str] = {}
+            for name, version in keys:
+                row = _fetch_one(
+                    conn.execute(
+                        "SELECT entry FROM crates WHERE name = ? AND version = ? "
+                        "AND stored_at >= ?",
+                        (name, version, self._oldest),
+                    )
+                )
+                if row is not None:
+                    result[name, version] = str(row[0])
+            return result
+
+        try:
+            return self._execute_with_retry(load)
+        except sqlite3.Error as e:
+            self.logger.warning(f"Could not read crates from the database: {e}")
+            return {}
+
+    def store_crates(self, entries: dict[tuple[str, str], str]) -> None:
+        """
+        Store versions in the index of crates.io
+
+        Args:
+            entries: Entries as JSON by the names and versions of the crates
+        """
+
+        def store(conn: sqlite3.Connection) -> None:
+            conn.executemany(
+                "INSERT OR REPLACE INTO crates (name, version, entry, stored_at) "
+                "VALUES (?, ?, ?, ?)",
+                [(*key, entry, time.time()) for key, entry in entries.items()],
+            )
+            conn.commit()
+
+        try:
+            self._execute_with_retry(store)
+        except sqlite3.Error as e:
+            self.logger.warning(f"Could not store crates in the database: {e}")
+
     def optimize_database(self) -> None:
         """Remove data that is too old, and run VACUUM and other optimizations on the database"""
 
@@ -447,6 +510,7 @@ class DatabaseService:
             # Dependencies are stored together with their parent, so that they are never older
             cursor.execute("UPDATE packages SET scanned = 0 WHERE expanded_at < ?", (self._oldest,))
             cursor.execute("DELETE FROM packages WHERE stored_at < ?", (self._oldest,))
+            cursor.execute("DELETE FROM crates WHERE stored_at < ?", (self._oldest,))
             cursor.execute(
                 "DELETE FROM package_dependencies "
                 "WHERE parent_id NOT IN (SELECT id FROM packages WHERE scanned = 1)"
