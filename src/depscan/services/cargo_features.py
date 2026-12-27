@@ -264,6 +264,24 @@ class CargoGraph:
             ]
         return self._used
 
+    def find_lock(self, name: str, version: str, preferred: CargoLock) -> CargoLock:
+        """
+        Find a lock file that contains a crate
+
+        Args:
+            name: Name of the crate
+            version: Version in the notation of the lock file
+            preferred: Lock file of the project that requires the crate
+
+        Returns:
+            Lock file with the crate, the preferred one if none contains it
+        """
+        others = [projects[0][0] for projects in self._projects.values() if projects]
+        for lock in (preferred, *others):
+            if lock.children(name, version) is not None:
+                return lock
+        return preferred
+
     def has_children(self, name: str, version: str) -> bool:
         """
         Check for dependencies without resolving features, which needs requests

@@ -481,3 +481,21 @@ def test_chains_in_lock_files_are_limited(tmp_path: Path, index: dict[str, Any])
     }
 
     assert len(scan(tmp_path, files, max_depth=None)) == MAX_LOCKED_DEPTH
+
+
+def test_nested_crates_of_another_lock_file(tmp_path: Path, index: dict[str, Any]) -> None:
+    """A crate that two projects use has nested dependencies that only one lock file contains."""
+    index["aa"] = [entry("aa", dep("bb", optional=True))]
+    index["bb"] = [entry("bb", dep("cc", req="^1"), dep("unused", optional=True))]
+    files: dict[str, str] = {}
+    for project, features in (("one", ""), ("two", ', features = ["bb"]')):
+        files[f"{project}/Cargo.toml"] = (
+            f'[package]\nname = "{project}"\n[dependencies]\naa = {{ version = "1"{features} }}\n'
+        )
+    files["one/Cargo.lock"] = locked("one", "aa", source="") + locked("aa")
+    files["two/Cargo.lock"] = (
+        locked("two", "aa", source="") + locked("aa", "bb") + locked("bb", "cc") + locked("cc")
+    )
+
+    # Nothing is downloaded, which the index of this test would not permit
+    assert scan(tmp_path, files, max_depth=None) == {"aa": {"bb"}, "bb": {"cc"}, "cc": set()}

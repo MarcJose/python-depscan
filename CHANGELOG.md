@@ -18,6 +18,11 @@ All notable changes to python-depscan. The format follows [Keep a Changelog](htt
 - Cargo: the features of crates are requested at the same time and kept in the database (`--db-path`)
 - The summary of `--check-vulnerabilities` contains the number of checked packages
 
+### Fixed
+
+- Cargo: in projects with several lock files, crates that only another one contains are no longer followed
+  with estimated versions, which reported crates that are not used
+
 ## [0.1.1] - 2026-12-26
 
 ### Changed
