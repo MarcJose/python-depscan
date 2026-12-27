@@ -21,6 +21,7 @@ from depscan.models.dependency import Dependency, Scope, Severity
 from depscan.services.compliance_service import ComplianceService, Finding, Result, write_report
 from depscan.services.export_service import WRITERS
 from depscan.services.graph_service import find_cycles, find_duplicates
+from depscan.services.license_decisions import Decision, load_decisions
 from depscan.services.registry_settings import RegistrySettings
 from depscan.services.vulnerability_service import VulnerabilityReport, write_vulnerabilities
 from depscan.utils.logger import Logger
@@ -65,6 +66,8 @@ class Arguments(argparse.Namespace):
     no_license_detection: bool
     allowed_licenses: list[str]
     denied_licenses: list[str]
+    license_decisions: str | None
+    decisions: list[Decision]
     fail_on_license_issue: bool
     license_texts: bool
     check_vulnerabilities: bool
@@ -99,9 +102,10 @@ def _check_licenses(
     args: Arguments, scanner: DependencyScanner, dependencies: list[Dependency]
 ) -> int:
     """Check licenses if requested and return the exit code"""
-    if not (args.allowed_licenses or args.denied_licenses or args.fail_on_license_issue):
+    lists = args.allowed_licenses or args.denied_licenses
+    if not (lists or args.license_decisions or args.fail_on_license_issue):
         return 0
-    service = ComplianceService(args.allowed_licenses, args.denied_licenses)
+    service = ComplianceService(args.allowed_licenses, args.denied_licenses, args.decisions)
     findings = service.check(dependencies, scanner.incomplete)
     _print_findings(findings)
     write_report(findings, scanner.config.output_dir / "license_check.csv")
@@ -312,11 +316,17 @@ def _create_parser() -> argparse.ArgumentParser:
     )
 
     parser.add_argument(
+        "--license-decisions",
+        metavar="PATH",
+        help="YAML or TOML file with decisions about the licenses of single packages",
+    )
+
+    parser.add_argument(
         "--fail-on-license-issue",
         action=argparse.BooleanOptionalAction,
         default=False,
-        help="Exit with code 3 if a license is denied or needs a review, or if packages are "
-        "missing because of --max-depth",
+        help="Exit with code 3 if a license is denied, needs a review or requires an action, or "
+        "if packages are missing because of --max-depth",
     )
 
     parser.add_argument(
@@ -426,16 +436,20 @@ def main() -> int:
 
     Returns:
         Exit code: 0 on success, 1 if the scan failed or a project file could not be read,
-        3 if a license is denied or needs a review and --fail-on-license-issue is set,
+        3 if a license is denied, needs a review or requires an action and
+        --fail-on-license-issue is set,
         5 if there are circular dependencies and --fail-on-circular is set,
         4 if there is a vulnerability and --fail-on-vulnerability is set,
         130 if it was interrupted
     """
     parser = _create_parser()
     args = _parse_arguments(parser)
+    args.decisions = []
 
     # Create configuration
     try:
+        if args.license_decisions:
+            args.decisions = load_decisions(Path(args.license_decisions))
         config = Config(
             output_dir=Path(args.output_dir),
             skip_dev_dependencies=args.skip_dev,
@@ -454,7 +468,7 @@ def main() -> int:
             cache_only=args.cache_only,
         )
     except DepscanError as e:
-        parser.error(str(e))
+        parser.error(printable(str(e)))
 
     # Increase recursion limits
     sys.setrecursionlimit(max(1000, (args.max_depth or MAX_LOCKED_DEPTH) * 5))

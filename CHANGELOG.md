@@ -4,6 +4,11 @@ All notable changes to python-depscan. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Added
+
+- `--license-decisions` names a file with decisions about the licenses of single packages: accepted, denied
+  or an action is required
+
 ### Changed
 
 - Cargo: optional dependencies of third-party crates that are copied into the project are only reported

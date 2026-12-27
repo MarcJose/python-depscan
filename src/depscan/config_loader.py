@@ -47,6 +47,7 @@ VALUES = frozenset(
         "rate_limit",
         "max_queue_size",
         "fail_on_vulnerability",
+        "license_decisions",
     }
 )
 # These write files, read files outside of the project or send data. A file that was only found in
@@ -61,6 +62,7 @@ RESTRICTED = frozenset(
         "check_vulnerabilities",
         "fail_on_vulnerability",
         "allow_unchecked",
+        "license_decisions",
         "registries",
     }
 )
