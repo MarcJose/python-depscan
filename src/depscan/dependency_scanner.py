@@ -401,10 +401,15 @@ class DependencyScanner:
         scanned_files: list[tuple[Path, list[Dependency]]] = []
         scans: list[tuple[Path, list[Dependency], ProjectContext, Callable[[str], bool]]] = []
 
-        def enqueue(dependencies: list[Dependency], depth: int, context: ProjectContext) -> None:
+        def enqueue(dependencies: list[Dependency], depth: int, project: ProjectContext) -> None:
             for dep in dependencies:
                 if dep in queued_deps:
                     continue
+                context = project
+                if isinstance(project.lock, CargoLock):
+                    # A crate has the dependencies of all lock files, so they can be in another one
+                    lock = self.cargo_graph.find_lock(dep.name, dep.version, project.lock)
+                    context = project._replace(lock=lock)
                 locked = context.lock.children(dep.name, dep.version) if context.lock else None
                 max_depth = self.config.max_depth
                 if max_depth is None:
