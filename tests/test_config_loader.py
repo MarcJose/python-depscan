@@ -72,7 +72,7 @@ def test_invalid_settings(tmp_path: Path, content: str) -> None:
         load_arguments(write(tmp_path / ".depscan.yml", content), True)
 
 
-@pytest.mark.parametrize("name", sorted(RESTRICTED - {"registries"}))
+@pytest.mark.parametrize("name", sorted(RESTRICTED - LISTS - {"registries"}))
 def test_restricted_settings(tmp_path: Path, name: str) -> None:
     value = "true" if name in FLAGS else "low"
     path = write(tmp_path / ".depscan.yml", f"{name}: {value}")

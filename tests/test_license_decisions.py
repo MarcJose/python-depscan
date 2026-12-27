@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from depscan import main as cli
+from depscan.config_loader import load_arguments
 from depscan.exceptions import ConfigurationError
 from depscan.models.dependency import Dependency, License, LicenseSource, ProjectType
 from depscan.services.compliance_service import ComplianceService, Finding
@@ -182,3 +183,41 @@ def test_invalid_file_on_command_line(tmp_path: Path, monkeypatch: pytest.Monkey
         cli.main()
 
     assert error.value.code == 2
+
+
+@pytest.mark.parametrize("separator", [",", ", "])
+@pytest.mark.parametrize(
+    "decisions, expected", [(["denied", "accepted"], 3), (["accepted"] * 2, 0)]
+)
+def test_several_files(
+    make_scanner: Any,
+    make_project: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    separator: str,
+    decisions: list[str],
+    expected: int,
+) -> None:
+    scanner = make_scanner({})
+    monkeypatch.setattr(cli, "DependencyScanner", lambda *_: scanner)
+    project = make_project("package.json", ["a"])
+    paths = [
+        write(tmp_path / f"{i}.yml", {**ENTRY, "package": "a", "license": "MIT", "decision": name})
+        for i, name in enumerate(decisions)
+    ]
+    argv = ["depscan", str(project), "--output-dir", str(tmp_path / "out")]
+    files = separator.join(map(str, paths))
+    monkeypatch.setattr(
+        "sys.argv", [*argv, "--license-decisions", files, "--fail-on-license-issue"]
+    )
+
+    assert cli.main() == expected
+
+
+def test_files_in_configuration(tmp_path: Path) -> None:
+    path = tmp_path / "c.yml"
+    path.write_text("license_decisions: [a.yml, b.yml]\n")
+
+    assert load_arguments(path, True) == ["--license-decisions=a.yml,b.yml"]
+    with pytest.raises(ConfigurationError, match="only permitted with --config"):
+        load_arguments(path, False)

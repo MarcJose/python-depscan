@@ -75,7 +75,7 @@ depscan /path/to/project --db-path ./dependencies.db --optimize-db
 - `--no-license-detection`: Do not search packages without published license for license files
 - `--allowed-licenses`: Comma-separated SPDX identifiers; all other licenses are denied
 - `--denied-licenses`: Comma-separated SPDX identifiers; takes precedence over allowed licenses
-- `--license-decisions PATH`: File with decisions about the licenses of single packages, see below
+- `--license-decisions LIST`: Files with decisions about the licenses of single packages, see below
 - `--fail-on-license-issue`: Exit with code 3 if a license is denied, needs a review or requires an action,
   or if packages are missing because of `--max-depth`
 - `--license-texts`: Collect the license files of all packages in `THIRD_PARTY_LICENSES.txt`
@@ -318,7 +318,9 @@ decisions:
 - `version` limits the decision to matching versions, for example `2.*`. After the day `valid_until`, the
   decision no longer applies.
 
-Several projects can use the same file. Do not keep it in a project whose contributors must not decide about
+Several projects can use the same file. Separate several files with commas, for example one for all projects
+and one for a single project. If decisions contradict each other, the strictest one applies: `denied`, then
+`action`, then `accepted`. Do not keep the files in a project whose contributors must not decide about
 licenses.
 
 `--license-texts` collects license, copyright and notice files from the published packages, again

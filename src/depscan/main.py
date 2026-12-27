@@ -66,7 +66,7 @@ class Arguments(argparse.Namespace):
     no_license_detection: bool
     allowed_licenses: list[str]
     denied_licenses: list[str]
-    license_decisions: str | None
+    license_decisions: list[str]
     decisions: list[Decision]
     fail_on_license_issue: bool
     license_texts: bool
@@ -317,8 +317,11 @@ def _create_parser() -> argparse.ArgumentParser:
 
     parser.add_argument(
         "--license-decisions",
-        metavar="PATH",
-        help="YAML or TOML file with decisions about the licenses of single packages",
+        type=_split_list,
+        default=no_licenses,
+        metavar="LIST",
+        help="Comma-separated paths of YAML or TOML files with decisions about the licenses of "
+        "single packages",
     )
 
     parser.add_argument(
@@ -448,8 +451,8 @@ def main() -> int:
 
     # Create configuration
     try:
-        if args.license_decisions:
-            args.decisions = load_decisions(Path(args.license_decisions))
+        for path in args.license_decisions:
+            args.decisions += load_decisions(Path(path))
         config = Config(
             output_dir=Path(args.output_dir),
             skip_dev_dependencies=args.skip_dev,

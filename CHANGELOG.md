@@ -6,7 +6,7 @@ All notable changes to python-depscan. The format follows [Keep a Changelog](htt
 
 ### Added
 
-- `--license-decisions` names a file with decisions about the licenses of single packages: accepted, denied
+- `--license-decisions` names files with decisions about the licenses of single packages: accepted, denied
   or an action is required
 
 ### Changed

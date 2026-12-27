@@ -33,7 +33,9 @@ FLAGS = frozenset(
         "allow_unchecked",
     }
 )
-LISTS = frozenset({"allowed_licenses", "denied_licenses", "include_scopes", "exclude"})
+LISTS = frozenset(
+    {"allowed_licenses", "denied_licenses", "license_decisions", "include_scopes", "exclude"}
+)
 VALUES = frozenset(
     {
         "output_dir",
@@ -47,7 +49,6 @@ VALUES = frozenset(
         "rate_limit",
         "max_queue_size",
         "fail_on_vulnerability",
-        "license_decisions",
     }
 )
 # These write files, read files outside of the project or send data. A file that was only found in
