@@ -75,8 +75,9 @@ depscan /path/to/project --db-path ./dependencies.db --optimize-db
 - `--no-license-detection`: Do not search packages without published license for license files
 - `--allowed-licenses`: Comma-separated SPDX identifiers; all other licenses are denied
 - `--denied-licenses`: Comma-separated SPDX identifiers; takes precedence over allowed licenses
-- `--fail-on-license-issue`: Exit with code 3 if a license is denied or needs a review, or if packages are
-  missing because of `--max-depth`
+- `--license-decisions LIST`: Files with decisions about the licenses of single packages, see below
+- `--fail-on-license-issue`: Exit with code 3 if a license is denied, needs a review or requires an action,
+  or if packages are missing because of `--max-depth`
 - `--license-texts`: Collect the license files of all packages in `THIRD_PARTY_LICENSES.txt`
 - `--output-file PATH`: File for the scan results, by default a file in the output directory
 - `--include-scopes LIST`: Report only these scopes, for example `runtime,optional`
@@ -112,7 +113,7 @@ fail_on_license_issue: true
 The file is read from the current directory. If you scan a project in another directory, its
 configuration is not used, because it could permit its own licenses. `output_dir`, `output_file`,
 `db_path`, `optimize_db`, `follow_symlinks`, `check_vulnerabilities`, `fail_on_vulnerability`,
-`allow_unchecked` and `registries` are only permitted in a file that you name with `--config`. The file is
+`allow_unchecked`, `license_decisions` and `registries` are only permitted in a file that you name with `--config`. The file is
 not used either if an option `--fail-on-...` is given on the command line. In a CI job for contributions
 of others, use `--config` with a file they cannot change.
 
@@ -281,12 +282,46 @@ The result for each package is written to `license_check.csv`:
 - `denied`: the license is denied, or not in the list of allowed licenses
 - `review`: the license is missing, not known or not certain, it is unclear whether several
   licenses all apply, or the dependencies of the package could not be determined
+- `action`: somebody has decided that an action is required, see below
 
 `MIT OR GPL-3.0` is allowed if one of the licenses is, `MIT AND GPL-3.0` only if both are.
 `GPL-3.0` in a list also covers `GPL-3.0-only` and `GPL-3.0-or-later`. Copyleft and proprietary
 licenses are always listed on the console, as is the number of packages whose dependencies are
 missing because of `--max-depth`. `--fail-on-license-issue` fails in this case, so increase
 `--max-depth` if necessary. Packages needed only for development are not checked.
+
+#### Decisions about single packages
+
+If somebody has reviewed a package, record the result in a file and name it with `--license-decisions`:
+
+```yaml
+decisions:
+  - package: trove-classifiers
+    type: python
+    license: Apache Software License
+    decision: accepted
+    reason: The license file contains Apache-2.0
+    by: Jane Doe
+    date: 2026-12-27
+  - package: libcosmic
+    type: cargo
+    license: MPL-2.0
+    decision: action
+    reason: Publish our changes to its files
+```
+
+- `package`, `type` and `license` are those in `license_check.csv`. If the license changes, the decision no
+  longer applies and the package is reported again. If no license was found, use `""` and add a `version`.
+- `decision` is `accepted`, `action` or `denied`. It takes precedence over the lists of licenses.
+  `--fail-on-license-issue` fails because of `action`, so change it to `accepted` when the action is done.
+- `reason` is required and becomes part of the report, like `by` and `date`.
+- `version` limits the decision to matching versions, for example `2.*`. After the day `valid_until`, the
+  decision no longer applies.
+
+Several projects can use the same file. Separate several files with commas, for example one for all projects
+and one for a single project. If decisions contradict each other, the strictest one applies: `denied`, then
+`action`, then `accepted`. Do not keep the files in a project whose contributors must not decide about
+licenses.
 
 `--license-texts` collects license, copyright and notice files from the published packages, again
 without those needed only for development. Packages without such files are listed, so that you can
@@ -420,9 +455,9 @@ for project in ~/projects/*/; do
 done
 ```
 
-The database also keeps the features of crates on crates.io. Entries are used for 30 days after they were retrieved, see `--cache-days`. Some requests are still needed,
-for example to find the newest version for a range. Packages from directories, branches and tags, snapshots
-and packages without known license are not stored. `--optimize-db` removes old entries.
+The database also keeps the features of crates on crates.io. Entries are used for 30 days
+after they were retrieved, see `--cache-days`. Some requests are still needed, for example
+to find the newest version for a range. Packages from directories, branches and tags, snapshots and packages without known license are not stored. `--optimize-db` removes old entries.
 
 Several scans can use the database at the same time, but each needs an output directory of its own.
 

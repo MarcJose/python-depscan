@@ -33,7 +33,9 @@ FLAGS = frozenset(
         "allow_unchecked",
     }
 )
-LISTS = frozenset({"allowed_licenses", "denied_licenses", "include_scopes", "exclude"})
+LISTS = frozenset(
+    {"allowed_licenses", "denied_licenses", "license_decisions", "include_scopes", "exclude"}
+)
 VALUES = frozenset(
     {
         "output_dir",
@@ -61,6 +63,7 @@ RESTRICTED = frozenset(
         "check_vulnerabilities",
         "fail_on_vulnerability",
         "allow_unchecked",
+        "license_decisions",
         "registries",
     }
 )

@@ -10,12 +10,14 @@ as allowed.
 
 import csv
 from collections.abc import Collection, Sequence
+from datetime import UTC, datetime
 from enum import Enum
 from fnmatch import fnmatch
 from pathlib import Path
 from typing import NamedTuple
 
 from depscan.models.dependency import Dependency, License, LicenseSource, Scope
+from depscan.services.license_decisions import Decision, Verdict, find_decision
 from depscan.utils.spdx import (
     Category,
     Expression,
@@ -41,11 +43,20 @@ class Result(Enum):
     """Result of a license check, ordered from best to worst"""
 
     ALLOWED = "allowed"
+    # Somebody has decided that something must be done
+    ACTION = "action"
     REVIEW = "review"
     DENIED = "denied"
 
     def __str__(self) -> str:
         return self.value
+
+
+_RESULTS = {
+    Verdict.ACCEPTED: Result.ALLOWED,
+    Verdict.ACTION: Result.ACTION,
+    Verdict.DENIED: Result.DENIED,
+}
 
 
 class Finding(NamedTuple):
@@ -122,7 +133,12 @@ def collect_packages(dependencies: Sequence[Dependency], include_dev: bool) -> l
 class ComplianceService:
     """Service for checking licenses against a policy"""
 
-    def __init__(self, allowed: Sequence[str] = (), denied: Sequence[str] = ()) -> None:
+    def __init__(
+        self,
+        allowed: Sequence[str] = (),
+        denied: Sequence[str] = (),
+        decisions: Sequence[Decision] = (),
+    ) -> None:
         """
         Initialize the compliance service
 
@@ -130,7 +146,9 @@ class ComplianceService:
             allowed: Allowed licenses; if given, all others are denied. Entries can contain
                 wildcards. Without "-only" or "-or-later" they apply to both
             denied: Denied licenses, which take precedence
+            decisions: Decisions about single packages, which take precedence over both lists
         """
+        self.decisions = decisions
         self.allowed = [entry.lower() for entry in allowed]
         self.denied = [entry.lower() for entry in denied]
 
@@ -149,13 +167,28 @@ class ComplianceService:
         """
         findings: list[Finding] = []
         for package in collect_packages(dependencies, False):
-            finding = self._check_package(package)
-            if package in incomplete and finding.result is Result.ALLOWED:
+            finding = self._apply_decision(self._check_package(package))
+            # The decision is only about the package itself
+            if package in incomplete and finding.result in (Result.ALLOWED, Result.ACTION):
+                reasons = [finding.reason, "its dependencies could not be determined"]
                 finding = finding._replace(
-                    result=Result.REVIEW, reason="its dependencies could not be determined"
+                    result=Result.REVIEW, reason="; ".join(filter(None, reasons))
                 )
             findings.append(finding)
         return findings
+
+    def _apply_decision(self, finding: Finding) -> Finding:
+        """Replace the result if somebody has decided about the package"""
+        today = datetime.now(UTC).date()
+        decision, note = find_decision(
+            self.decisions, finding.dependency, finding.expression, today
+        )
+        if decision:
+            result = _RESULTS[decision.verdict]
+            return finding._replace(result=result, reason=printable(decision.describe()))
+        if note and finding.result is not Result.ALLOWED:
+            return finding._replace(reason=printable(f"{finding.reason}; {note}"))
+        return finding
 
     def _check_package(self, package: Dependency) -> Finding:
         """Check the licenses of a package"""

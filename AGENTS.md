@@ -60,6 +60,7 @@ All paths are below `src/depscan/`.
 | `services/git_service.py` | Reads packages from repositories on GitHub, GitLab and Azure DevOps, and npm archives |
 | `services/local_packages.py` | Licenses of npm packages and crates in directories of the project |
 | `services/compliance_service.py` | Checks licenses against allowed and denied ones |
+| `services/license_decisions.py` | Decisions of people about the licenses of single packages |
 | `services/vulnerability_service.py` | Finds vulnerabilities with the OSV database, only on request |
 | `services/graph_service.py` | Circular dependencies and packages in several versions |
 | `services/report_graph.py` | `Report` and `build_graph()`: every package once, for SBOMs and HTML |
@@ -182,6 +183,7 @@ Rules for license data, which may be used for compliance decisions:
   then, not an empty list. Query OSV only with exact versions.
 - The license check must stay conservative: only `DECLARED` licenses can be allowed, everything
   uncertain is `REVIEW`.
+- Decisions apply only to the license for which they were made. They never hide that dependencies are unknown.
 - Use `collect_packages()` to list packages without development dependencies. Do not skip subtrees
   yourself, because a package may be expanded only below a development dependency.
 
